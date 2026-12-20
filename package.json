@@ -1,0 +1,11 @@
+{
+  "name": "signspeak-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "L9a Sign-Speak M0 two-way front-desk bridge (mock by default, zero dependencies)",
+  "scripts": {
+    "start": "node --max-old-space-size=1536 src/server.mjs",
+    "test": "node --max-old-space-size=1536 scripts/self-check.mjs"
+  }
+}
