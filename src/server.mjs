@@ -159,7 +159,7 @@ export function createServer(config) {
       const body = await readJsonBody(req);
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (!text) {
-        sendError(res, 400, errorBody(400, "invalid_request_error", "missing_text", "text is required and must be non-empty"));
+        sendError(res, 400, errorBody(400, "invalid_request_error", "invalid_parameter", "text is required and must be non-empty"));
         return;
       }
       if (text.length > 10000) {
