@@ -4,8 +4,56 @@
   "avatars": [
     { "id": "default-female", "object": "avatar", "name": "Default Female (Sign-Speak avatar placeholder)", "preview_url": "https://placeholder.invalid/avatars/default-female.png", "custom": false },
     { "id": "default-male", "object": "avatar", "name": "Default Male (Sign-Speak avatar placeholder)", "preview_url": "https://placeholder.invalid/avatars/default-male.png", "custom": false },
-    { "id": "v2-subject-1", "object": "avatar", "name": "V2 Subject 1 (Sign-Speak avatar placeholder)", "preview_url": "https://placeholder.invalid/avatars/v2-subject-1.png", "custom": false }
+    { "id": "v2-subject-1", "object": "avatar", "name": "V2 Subject 1 (Sign-Speak avatar placeholder)", "preview_url": "https://placeholder.invalid/avatars/v2-subject-1.png", "custom": false },
+    { "id": "v2-subject-2", "object": "avatar", "name": "V2 Subject 2 (Sign-Speak avatar placeholder)", "preview_url": "https://placeholder.invalid/avatars/v2-subject-2.png", "custom": false },
+    { "id": "v2-subject-3", "object": "avatar", "name": "V2 Subject 3 (Sign-Speak avatar placeholder)", "preview_url": "https://placeholder.invalid/avatars/v2-subject-3.png", "custom": false }
   ],
+  "generationFixtures": {
+    "queued": {
+      "object": "sign.generation",
+      "id": "slggen_live_mock_0001",
+      "model": "slg.2.sm",
+      "avatar": "default-female",
+      "size": "720p",
+      "background": "original",
+      "background_color": null,
+      "status": "queued",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "started_at": null,
+      "completed_at": null,
+      "error": null,
+      "metadata": null,
+      "output": null,
+      "segments": [],
+      "usage": null
+    },
+    "completed": {
+      "object": "sign.generation",
+      "id": "slggen_live_mock_0002",
+      "model": "slg.2.sm",
+      "avatar": "default-female",
+      "size": "720p",
+      "background": "original",
+      "background_color": null,
+      "status": "completed",
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "started_at": "2026-01-01T00:00:00.000Z",
+      "completed_at": "2026-01-01T00:00:01.000Z",
+      "error": null,
+      "metadata": null,
+      "output": {
+        "duration_sec": 1.8,
+        "expires_at": "2026-01-02T00:00:00.000Z",
+        "file_id": "file_live_mock_0002",
+        "mime_type": "video/mp4",
+        "url": "https://placeholder.invalid/sign-generations/slggen_live_mock_0002.mp4"
+      },
+      "segments": [
+        { "id": "seg_live_1", "start": 0, "end": 1.8, "text": "hello front desk" }
+      ],
+      "usage": { "input_seconds": 1.8 }
+    }
+  },
   "signClips": [
     {
       "id": "clip_checkin",

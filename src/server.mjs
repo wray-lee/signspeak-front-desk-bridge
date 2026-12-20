@@ -186,7 +186,6 @@ export function createServer(config) {
         mimeType: body.mimeType,
       });
       const generation = await client.generateSign({
-        input: { text: transcription.text },
         text: transcription.text,
         avatar: body.avatar,
       });

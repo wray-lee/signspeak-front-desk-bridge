@@ -100,8 +100,13 @@ async function parseError(res) {
 export function createSignSpeakClient(config) {
   const mode = config.mode === "real" ? "real" : "mock";
   const baseUrl = String(config.baseUrl || "https://api.sign-speak.com/v1").replace(/\/+$/, "");
+  const slgModel = config.slgModel || "slg.2.sm";
+  const slrModel = config.slrModel || "iris.5.glance";
+  const ttsModel = config.ttsModel || "tts.1";
+  const asrModel = config.asrModel || "asr.1";
   const pollIntervalMs = config.pollIntervalMs || 1500;
   const pollTimeoutMs = config.pollTimeoutMs || 120000;
+  const pollMaxAttempts = Number.isFinite(config.pollMaxAttempts) && config.pollMaxAttempts > 0 ? config.pollMaxAttempts : 60;
 
   function authHeaders(extra = {}) {
     return {
@@ -126,8 +131,9 @@ export function createSignSpeakClient(config) {
     let job = await created.json();
     const location = created.headers.get("location");
     const deadline = Date.now() + pollTimeoutMs;
+    let attempts = 0;
     while (!["completed", "failed", "canceled"].includes(job.status)) {
-      if (Date.now() > deadline) {
+      if (attempts >= pollMaxAttempts || Date.now() > deadline) {
         throw new SignSpeakError(504, {
           error: {
             type: "api_error",
@@ -138,6 +144,7 @@ export function createSignSpeakClient(config) {
           request_id: "local_guard",
         });
       }
+      attempts++;
       await sleep(pollIntervalMs);
       const pollPath = job.id ? getPathForId(job.id) : location;
       if (!pollPath) break;
@@ -208,7 +215,7 @@ export function createSignSpeakClient(config) {
       return res.json();
     },
 
-    async translateSign({ clipId, fileId, url, dataBase64, mimeType, hint } = {}) {
+    async translateSign({ model, clipId, fileId, url, dataBase64, mimeType, hint } = {}) {
       if (mode === "mock") {
         const preset = (mockData.signClips || []).find((c) => c.id === clipId);
         if (preset) return clone(preset.translation);
@@ -240,12 +247,12 @@ export function createSignSpeakClient(config) {
       const input = fileId ? { file_id: fileId } : url ? { url } : { data: dataBase64, mime_type: mimeType };
       return pollJob(
         "/sign/translations",
-        { model: "iris.5.glance", input, ...(hint ? { hint } : {}) },
+        { model: model || slrModel, input, ...(hint ? { hint } : {}) },
         (id) => `/sign/translations/${id}`,
       );
     },
 
-    async generateSign({ text, segments, fileId, avatar = "default-female", size = "720p", background = "original", backgroundColor, metadata } = {}) {
+    async generateSign({ model, text, segments, fileId, signLanguage, sign_language, language, avatar = "default-female", size, background, backgroundColor, background_color, metadata } = {}) {
       let inputText = text || "";
       if (!inputText && Array.isArray(segments)) {
         inputText = segments.map((s) => s.text || "").join(" ").trim();
@@ -253,50 +260,45 @@ export function createSignSpeakClient(config) {
       if (mode === "mock") {
         const segs = Array.isArray(segments) && segments.length ? clone(segments) : segmentsForText(inputText);
         const duration = segs.length ? segs[segs.length - 1].end : 1;
-        return {
-          id: mockId("slggen"),
-          object: "sign.generation",
-          model: "slg.3.md",
-          avatar,
-          size,
-          background,
-          background_color: backgroundColor || null,
-          status: "completed",
-          created_at: nowIso(),
-          started_at: nowIso(),
-          completed_at: nowIso(),
-          error: null,
-          metadata: metadata || { mock: true },
-          output: {
-            file_id: mockId("file"),
-            url: `https://placeholder.invalid/sign-generations/${mockId("mock")}.mp4`,
-            expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-            mime_type: "video/mp4",
-            duration_sec: duration,
-          },
-          segments: segs,
-          gloss_hint: glossFor(inputText),
-          usage: { input_seconds: duration },
+        const base = clone(mockData.generationFixtures.completed);
+        base.id = mockId("slggen").replace("_mock_", "_");
+        base.model = model || slgModel;
+        base.avatar = avatar;
+        base.size = size || "720p";
+        base.background = background || "original";
+        base.background_color = backgroundColor ?? background_color ?? null;
+        const now = nowIso();
+        base.created_at = now;
+        base.started_at = now;
+        base.completed_at = now;
+        base.metadata = metadata ?? null;
+        base.output = {
+          duration_sec: duration,
+          expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+          file_id: mockId("file"),
+          mime_type: "video/mp4",
+          url: `https://placeholder.invalid/sign-generations/${base.id}.mp4`,
         };
+        base.segments = segs;
+        base.usage = { input_seconds: duration };
+        delete base.gloss_hint;
+        return base;
       }
       requireKey(config);
       const input = fileId ? { file_id: fileId } : Array.isArray(segments) && segments.length ? { segments } : { text: inputText };
-      return pollJob(
-        "/sign/generations",
-        {
-          model: "slg.3.md",
-          input,
-          avatar,
-          size,
-          ...(background ? { background } : {}),
-          ...(backgroundColor ? { background_color: backgroundColor } : {}),
-          ...(metadata ? { metadata } : {}),
-        },
-        (id) => `/sign/generations/${id}`,
-      );
+      const body = { model: model || slgModel, input, avatar };
+      const sl = signLanguage ?? sign_language;
+      if (sl != null) body.sign_language = sl;
+      if (language != null) body.language = language;
+      if (size != null) body.size = size;
+      if (background != null) body.background = background;
+      const bc = backgroundColor ?? background_color;
+      if (bc != null) body.background_color = bc;
+      if (metadata != null) body.metadata = metadata;
+      return pollJob("/sign/generations", body, (id) => `/sign/generations/${id}`);
     },
 
-    async textToSpeech({ input, voice = "default-female", language = "en" } = {}) {
+    async textToSpeech({ model, input, voice = "default-female", language = "en" } = {}) {
       if (mode === "mock") {
         return readFile(join(rootDir, "fixtures", "mock-tts.mp3"));
       }
@@ -304,12 +306,12 @@ export function createSignSpeakClient(config) {
       const res = await realFetch("/audio/speech", {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ model: "tts.1", input, voice, language }),
+        body: JSON.stringify({ model: model || ttsModel, input, voice, language }),
       });
       return Buffer.from(await res.arrayBuffer());
     },
 
-    async transcribeAudio({ audioPresetId, fileId, url, dataBase64, mimeType, language = "en" } = {}) {
+    async transcribeAudio({ model, audioPresetId, fileId, url, dataBase64, mimeType, language = "en" } = {}) {
       if (mode === "mock") {
         const preset = (mockData.audioClips || []).find((c) => c.id === audioPresetId);
         if (preset) return clone(preset.transcription);
@@ -340,7 +342,7 @@ export function createSignSpeakClient(config) {
       const input = fileId ? { file_id: fileId } : url ? { url } : { data: dataBase64, mime_type: mimeType };
       return pollJob(
         "/audio/transcriptions",
-        { model: "asr.1", input, language, response_format: "json" },
+        { model: model || asrModel, input, language, response_format: "json" },
         (id) => `/audio/transcriptions/${id}`,
       );
     },
