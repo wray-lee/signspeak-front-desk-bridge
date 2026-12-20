@@ -1,4 +1,168 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign-Speak Bridge</title></head>
-<body><main><h1>Sign-Speak front-desk bridge</h1><p>Backend scaffold is running. The two-way demo UI is a separate segment.</p></main></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-Speak Front-Desk Bridge</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="header-row">
+    <h1>Sign-Speak Front-Desk Bridge</h1>
+    <p class="header-badges">
+      <span id="healthBadge" class="mode-badge" data-mode="mock">Checking mode</span>
+      <span id="keyStatus" class="key-status">Key status unavailable</span>
+    </p>
+  </div>
+  <p class="compliance-notice" role="note">
+    Demo notice: Avatar &amp; synthetic mock clips only. No real-person footage is used,
+    recorded, or uploaded by this page.
+  </p>
+</header>
+
+<main class="layout">
+  <div class="bridge-grid">
+
+    <section class="panel" aria-labelledby="dirA-heading">
+      <h2 id="dirA-heading"><span class="direction-tag">Direction A</span> Visitor signing to desk staff</h2>
+      <p class="panel-intro">Pick a synthetic avatar sign clip, then translate it to English text with spoken audio for the desk.</p>
+
+      <form id="formA" novalidate>
+        <label for="signClipSelect">Sign-Speak avatar clip</label>
+        <select id="signClipSelect" name="clipId" required></select>
+
+        <figure class="clip-card" aria-label="Selected clip preview">
+          <svg class="clip-art" viewBox="0 0 120 90" role="img" aria-label="Stylized synthetic avatar preview">
+            <rect x="2" y="2" width="116" height="86" rx="6" fill="#23272e"></rect>
+            <circle cx="60" cy="26" r="11" fill="#f2ead8"></circle>
+            <path d="M42 82 C44 54 50 42 60 42 C70 42 76 54 78 82 Z" fill="#0d5c4d"></path>
+            <circle cx="34" cy="52" r="7" fill="#f2ead8"></circle>
+            <circle cx="86" cy="52" r="7" fill="#f2ead8"></circle>
+          </svg>
+          <figcaption>
+            <span id="clipLabel" class="clip-label">Loading clips</span>
+            <span id="clipDuration" class="clip-meta"></span>
+            <span id="clipGloss" class="clip-meta"></span>
+            <span id="clipSource" class="clip-meta"></span>
+          </figcaption>
+        </figure>
+
+        <label for="signFile">Or choose a local clip file (placeholder)</label>
+        <input id="signFile" name="signFile" type="file" accept="video/*">
+        <p id="signFileName" class="field-note">No file chosen. This demo sends the selected preset clip; it never opens the camera.</p>
+
+        <label for="voiceSelect">Speech voice</label>
+        <select id="voiceSelect" name="voice">
+          <option value="default-female">Default female</option>
+          <option value="default-male">Default male</option>
+        </select>
+
+        <button id="btnA" class="btn-primary" type="submit">Translate &amp; Speak</button>
+      </form>
+
+      <div class="output-block">
+        <h3>English for desk staff</h3>
+        <p id="aStatus" class="status-line" role="status">Choose a clip and press Translate &amp; Speak.</p>
+        <p id="aText" class="translation-text" aria-live="polite"></p>
+        <p id="aMeta" class="meta-line"></p>
+        <ol id="aSegments" class="segment-list" aria-label="Timed translation segments"></ol>
+        <audio id="aAudio" controls hidden aria-label="Spoken English translation"></audio>
+        <p id="aMockNote" class="field-note" hidden></p>
+        <button id="btnSpeakPreview" class="btn-secondary" type="button" hidden>Browser Speech Preview</button>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="dirB-heading">
+      <h2 id="dirB-heading"><span class="direction-tag">Direction B</span> Desk staff English to visitor</h2>
+      <p class="panel-intro">Type what the desk wants to say, or use a spoken-audio mock preset, and generate a signing avatar with timed captions.</p>
+
+      <form id="formB" novalidate>
+        <fieldset class="mode-toggle">
+          <legend>Staff input</legend>
+          <label class="radio-row"><input type="radio" name="bmode" id="bModeTyped" value="typed" checked> Typed English</label>
+          <label class="radio-row"><input type="radio" name="bmode" id="bModeAudio" value="audio"> Spoken audio preset</label>
+        </fieldset>
+
+        <div id="typedBlock">
+          <label for="englishText">English message</label>
+          <textarea id="englishText" name="text" rows="3">Welcome! Please have a seat; someone will assist you in 5 minutes.</textarea>
+          <div class="chip-row" aria-label="Front-desk phrase shortcuts">
+            <button class="chip" type="button" data-phrase="Welcome! Please have a seat; someone will assist you in 5 minutes.">Welcome and seating</button>
+            <button class="chip" type="button" data-phrase="May I have your name and appointment time, please?">Name and appointment</button>
+            <button class="chip" type="button" data-phrase="The elevators are down the hall on your left.">Directions to elevators</button>
+          </div>
+        </div>
+
+        <div id="audioBlock" hidden>
+          <label for="audioClipSelect">Spoken audio mock preset</label>
+          <select id="audioClipSelect" name="audioPresetId"></select>
+          <label for="audioFile">Or choose a local audio file (placeholder)</label>
+          <input id="audioFile" name="audioFile" type="file" accept="audio/*">
+          <p id="audioFileName" class="field-note">No file chosen. This demo sends the selected audio preset.</p>
+        </div>
+
+        <label for="avatarSelect">Signing avatar</label>
+        <select id="avatarSelect" name="avatar"></select>
+
+        <button id="btnB" class="btn-primary" type="submit">Generate Signing Avatar</button>
+      </form>
+
+      <div class="output-block">
+        <h3>Avatar signing and captions</h3>
+        <p id="bStatus" class="status-line" role="status">Write a message and press Generate Signing Avatar.</p>
+
+        <div id="stageMock" class="stage">
+          <svg class="stage-art" viewBox="0 0 320 190" role="img" aria-label="Animated synthetic signing avatar placeholder">
+            <rect x="2" y="2" width="316" height="186" rx="8" fill="#23272e"></rect>
+            <circle cx="160" cy="52" r="24" fill="#f2ead8"></circle>
+            <path d="M112 186 C118 104 134 80 160 80 C186 80 202 104 208 186 Z" fill="#0d5c4d"></path>
+            <g id="handL"><circle cx="104" cy="108" r="15" fill="#f2ead8"></circle>
+              <path d="M98 100 L106 82 M106 98 L116 84 M112 104 L124 96" stroke="#f2ead8" stroke-width="5" stroke-linecap="round"></path></g>
+            <g id="handR"><circle cx="216" cy="108" r="15" fill="#f2ead8"></circle>
+              <path d="M222 100 L214 82 M214 98 L204 84 M208 104 L196 96" stroke="#f2ead8" stroke-width="5" stroke-linecap="round"></path></g>
+          </svg>
+          <p class="stage-row">
+            <span id="avatarBadge" class="avatar-badge">No avatar generated yet</span>
+            <span id="stageTime" class="stage-time">0.0 / 0.0 s</span>
+          </p>
+          <div class="stage-controls">
+            <button id="btnPlay" class="btn-secondary" type="button">Play</button>
+            <button id="btnPause" class="btn-secondary" type="button">Pause</button>
+            <button id="btnReplay" class="btn-secondary" type="button">Replay</button>
+          </div>
+          <progress id="stageProgress" max="1" value="0" aria-label="Signing progress"></progress>
+          <p id="stageCaption" class="caption-bar" aria-live="polite">Generated timed captions will appear here.</p>
+        </div>
+
+        <video id="realVideo" class="real-video" controls playsinline hidden aria-label="Generated signing avatar video"></video>
+
+        <ol id="captionList" class="segment-list" aria-label="Timed caption transcript"></ol>
+
+        <dl class="job-meta" aria-label="Generation job details">
+          <div><dt>Job id</dt><dd id="jobId">Not generated yet</dd></div>
+          <div><dt>Model</dt><dd id="jobModel"></dd></div>
+          <div><dt>Avatar</dt><dd id="jobAvatar"></dd></div>
+          <div><dt>Duration</dt><dd id="jobDuration"></dd></div>
+        </dl>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel log-panel" aria-labelledby="log-heading">
+    <div class="log-header">
+      <h2 id="log-heading">Conversation log</h2>
+      <button id="btnClearLog" class="btn-secondary" type="button">Clear log</button>
+    </div>
+    <p id="logEmpty" class="field-note">No turns yet. Completed translations and generated messages will be listed here in order.</p>
+    <ol id="logList" class="log-list" aria-label="Session conversation history"></ol>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <p>Local demo bridge. Synthetic avatar placeholders only, zero external assets, no payment or card prompts.</p>
+</footer>
+
+<script src="/app.js" defer></script>
+</body>
+</html>
