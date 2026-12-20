@@ -31,6 +31,21 @@ npm test
 
 Expected output: `self-check ok http://127.0.0.1:<port>`.
 
+Guarded live smoke (makes at most one real 3-word generation; requires
+`SIGNSPEAK_MODE=real` and `SIGNSPEAK_API_KEY` in the **process** environment,
+never reads `.env`):
+
+```bash
+npm run smoke
+```
+
+Optional overrides: `SIGNSPEAK_BASE_URL` (default
+`https://api.sign-speak.com/v1`), `SIGNSPEAK_SLG_MODEL` (default `slg.2.sm`),
+`SIGNSPEAK_POLL_INTERVAL_MS` (default `2000`), `SIGNSPEAK_POLL_MAX_ATTEMPTS`
+(default `15`). The script refuses without `SIGNSPEAK_MODE=real` and a
+non-blank `SIGNSPEAK_API_KEY`, and never prints the key or Authorization
+headers; it prints only the `x-ratelimit-*` response headers.
+
 ## Hackathon compliance notes
 
 - Media is synthetic only. The demo shows Sign-Speak avatar placeholder clips
@@ -85,41 +100,45 @@ complete (default 1500 ms interval, 120000 ms timeout).
 
 Verified v1 surface used by this repo:
 
-| Sign-Speak v1 endpoint | Status | Model / notes |
-| --- | --- | --- |
-| `POST /v1/sign/translations` | 202 async job | `iris.5.glance`. Poll with `GET /v1/sign/translations/{id}`. |
-| `POST /v1/sign/generations` | 202 async job | `slg.3.md`, `720p` MP4 output (`output.url`). Poll with `GET /v1/sign/generations/{id}`. |
-| `POST /v1/audio/speech` | 200 synchronous | `audio/mpeg` MP3, model `tts.1`, voices `default-female` and `default-male`. |
-| `POST /v1/audio/transcriptions` | 202 async job | `asr.1`. Poll with `GET /v1/audio/transcriptions/{id}`. |
-| `GET /v1/avatars` | 200 list | `default-female`, `default-male`, `v2-subject-1`. |
-| `POST /v1/files` | 201 `multipart/form-data` | Send `purpose` before `file`. |
-| `POST /v1/realtime/client_secrets` | 200 | Ephemeral client secret for WebRTC. |
-| `POST /v1/realtime/calls` | 200 | WebRTC SDP exchange plus the `sign-speak-events` data channel. Client-secret stubbed in M0. |
+| Sign-Speak v1 endpoint | Mock behavior | Live status (Confirmed vs Assumed) | Model / notes |
+| --- | --- | --- | --- |
+| `GET /v1/models` | No mock call; lists models from fixtures only indirectly via presets | **Confirmed live (2026-12-20 probe)** | 200; `?modality=slg` filter; ids `iris.5.*`, `slr.4/3/2.*`, `slg.3/2.*`, `asr.1`, `tts.1`. |
+| `GET /v1/avatars` | Returns fixture avatars (`default-female`, `default-male`, `v2-subject-1`) | **Confirmed live (2026-12-20 probe)** | 200; ids `default-female`, `default-male`, `v2-subject-1..3`. |
+| `POST /v1/sign/generations` + `GET /v1/sign/generations/{id}` | Returns fixture generation with `output.url` / `duration_sec`; no network | **Confirmed live (2026-12-20 probe)** | 202 `queued` -> 200 `completed` in ~3-7s; allowed fields `model`, `input`, `sign_language`, `language`, `avatar`, `size`, `background`, `background_color`, `metadata`; `avatar_id` rejected 400; `model` required `slg.*`, default `slg.2.sm` via `SIGNSPEAK_SLG_MODEL`; `output.{duration_sec, expires_at, file_id, mime_type, url}`; rate headers `x-ratelimit-*`; error `{error:{type,code,message,param}, request_id}`. Poll with `GET /v1/sign/generations/{id}`. |
+| `POST /v1/sign/translations` + `GET /v1/sign/translations/{id}` | Returns fixture translation; no network | **Assumed (not yet probed live)** | Default `iris.5.glance` via `SIGNSPEAK_SLR_MODEL`. Poll with `GET /v1/sign/translations/{id}`. |
+| `POST /v1/audio/speech` | Returns silent MP3 fixture (`audio/mpeg`); no network | **Assumed (not yet probed live)** | Default `tts.1` via `SIGNSPEAK_TTS_MODEL`; voices `default-female` and `default-male`. |
+| `POST /v1/audio/transcriptions` + `GET /v1/audio/transcriptions/{id}` | Returns fixture transcription; no network | **Assumed (not yet probed live)** | Default `asr.1` via `SIGNSPEAK_ASR_MODEL`. Poll with `GET /v1/audio/transcriptions/{id}`. |
+| `POST /v1/files` | Stubbed / not exercised in mock mode | **Assumed (not yet probed live)** | 201 `multipart/form-data`; send `purpose` before `file`. |
+| `POST /v1/realtime/client_secrets` | Stub client secret in mock mode | **Assumed (not yet probed live)** | Ephemeral client secret for WebRTC. |
+| `POST /v1/realtime/calls` | Stubbed in M0; no realtime call opened | **Assumed (not yet probed live)** | WebRTC SDP exchange plus the `sign-speak-events` data channel. Client-secret stubbed in M0. |
 
 ## Documented assumptions and probe checklist
 
-These items are assumptions, not verified facts. They are checked during the
-live key probe, before real mode is claimed to work end to end.
+Confirmed live by the 2026-12-20 probe (see the table above): `GET /v1/models`,
+`GET /v1/avatars`, and `POST /v1/sign/generations` + polling
+`GET /v1/sign/generations/{id}`, including the allowed-field list, the
+`avatar_id` 400 rejection, the `slg.*` model requirement, the
+`output.{duration_sec, expires_at, file_id, mime_type, url}` shape, the
+`x-ratelimit-*` headers, and the `{error:{type,code,message,param}, request_id}`
+error shape. `npm run smoke` re-checks these with at most one generation.
 
-- **Env var name.** The documentation curl examples show `$SIGN_SPEAK_API_KEY`,
-  while this repo standardizes on `SIGNSPEAK_API_KEY` (with `SIGNSPEAK_MODE`
-  and `SIGNSPEAK_BASE_URL`). The live probe confirms which name the account
-  expects; only the env var name changes, never the code path.
-- **Model snapshots.** Exact dated model snapshots are confirmed from
-  `GET /v1/models` during the probe. The repo currently sends the documented
-  short names: `iris.5.glance`, `slg.3.md`, `tts.1`, `asr.1`.
-- **Avatar availability.** Account-enabled avatar IDs are confirmed from
-  `GET /v1/avatars` during the probe. The repo ships with `default-female`,
-  `default-male`, and `v2-subject-1`.
-- **Realtime payloads.** Exact `asyncapi.json` payload details for
-  `POST /v1/realtime/client_secrets` and `POST /v1/realtime/calls` (including
-  the `sign-speak-events` data channel messages) will be verified during the
-  live key probe. M0 stubs the client secret in mock mode and does not open a
+Remaining items are assumptions, not verified facts. They are checked during
+further live probes, before real mode is claimed to work end to end.
+
+- **Translation, speech, and transcription endpoints.** `POST /v1/sign/translations`,
+  `POST /v1/audio/speech`, and `POST /v1/audio/transcriptions` (plus their GET
+  poll endpoints) are assumed from the documented contract and have not been
+  probed live. Defaults: `iris.5.glance` via `SIGNSPEAK_SLR_MODEL`, `tts.1` via
+  `SIGNSPEAK_TTS_MODEL`, `asr.1` via `SIGNSPEAK_ASR_MODEL`.
+- **Files and realtime payloads.** Exact payload details for `POST /v1/files`,
+  `POST /v1/realtime/client_secrets`, and `POST /v1/realtime/calls` (including
+  the `sign-speak-events` data channel messages) will be verified during a
+  later live probe. M0 stubs the client secret in mock mode and does not open a
   realtime call.
-- **Polling shape.** Real-mode polling assumes the documented 202 job shape:
-  a `status` field that moves through pending states to `completed`, `failed`,
-  or `canceled`, plus a `Location` fallback. Field mismatches here are the
-  main risk until the probe runs.
+- **Polling shape for unprobed jobs.** Generation polling moves through
+  pending states to `completed`, `failed`, or `canceled`; other async jobs are
+  assumed to share that shape, plus a `Location` fallback. Field mismatches
+  here are the main risk for those endpoints until they are probed.
 
 ## What changes when `SIGNSPEAK_API_KEY` arrives
 
@@ -136,7 +155,10 @@ SIGNSPEAK_BASE_URL=https://api.sign-speak.com/v1
 `SIGNSPEAK_BASE_URL` is optional; the default above is already
 `https://api.sign-speak.com/v1`. `PORT` (default `3847`), `SIGNSPEAK_POLL_INTERVAL_MS`
 (default `1500`), and `SIGNSPEAK_POLL_TIMEOUT_MS` (default `120000`) can also be
-set if needed.
+set if needed. Model overrides: `SIGNSPEAK_SLG_MODEL` (default `slg.2.sm`),
+`SIGNSPEAK_SLR_MODEL` (default `iris.5.glance`), `SIGNSPEAK_TTS_MODEL`
+(default `tts.1`), `SIGNSPEAK_ASR_MODEL` (default `asr.1`), and
+`SIGNSPEAK_POLL_MAX_ATTEMPTS` (default `15`, used by `scripts/live-smoke.mjs`).
 
 What switches automatically:
 
@@ -171,6 +193,7 @@ fixtures/
   mock-tts.mp3         Silent valid MPEG placeholder for mock TTS
 scripts/
   self-check.mjs       npm test entry point
+  live-smoke.mjs       npm run smoke; guarded live check (process-env only, never reads .env)
 ```
 
 Requires Node 18 or newer (developed against Node 26). No `npm install` step is
