@@ -363,7 +363,7 @@ async function loadHealth() {
     currentMode = health.mode === "real" ? "real" : "mock";
     els.healthBadge.dataset.mode = currentMode;
     if (currentMode === "real") {
-      els.healthBadge.textContent = health.keyConfigured ? "\u25CF REAL API" : "\u25CF REAL API";
+      els.healthBadge.textContent = health.keyConfigured ? "\u25CF REAL API" : "\u25CF REAL API (no key)";
       els.keyStatus.textContent = health.keyConfigured
         ? "Server key active"
         : "Real mode, no server key configured";
