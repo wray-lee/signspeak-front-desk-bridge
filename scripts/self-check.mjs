@@ -5,7 +5,7 @@ import { createServer } from "../src/server.mjs";
 import { loadConfig } from "../src/config.mjs";
 import { createSignSpeakClient, SignSpeakError } from "../src/signspeak-client.mjs";
 
-const cfg = { ...loadConfig(process.env), mode: "mock", port: 0, apiKey: "" };
+const cfg = { ...loadConfig(process.env), mode: "mock", port: 0, apiKey: "", rateLimitPerMin: 0, dailyRequestCap: 100000 };
 const server = createServer(cfg);
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -48,6 +48,23 @@ try {
   assert.ok(!/s8k_(sk|admin)_/.test(healthText), "health leaks a key");
   ok("/api/health ok mock no-key no-secret-leak");
 
+  // health limits + no realtime endpoint
+  assert.ok(health.limits && typeof health.limits.rateLimitPerMin === "number" && typeof health.limits.dailyRequestCap === "number" && typeof health.limits.maxMediaBytes === "number", "health limits");
+  assert.ok(!(health.endpoints || []).includes("/api/realtime/session"), "health must not list realtime session");
+  ok("/api/health includes limits and no /api/realtime/session");
+  {
+    const r = await fetch(`${base}/api/realtime/session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(r.status, 404, "realtime session 404");
+    await r.text();
+  }
+  ok("POST /api/realtime/session returns 404");
+
+  // security headers
+  assert.equal(healthRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(healthRes.headers.get("x-frame-options"), "DENY");
+  assert.ok((healthRes.headers.get("content-security-policy") || "").includes("default-src"), "CSP present");
+  ok("security headers nosniff DENY CSP present");
+
   // presets
   const presetsRes = await fetch(`${base}/api/presets`);
   const presets = await presetsRes.json();
@@ -56,6 +73,36 @@ try {
   assert.equal(presets.avatars.object, "list");
   assert.ok(presets.avatars.data.some((a) => a.id === "default-female"), "default-female avatar");
   ok("/api/presets >=3 clips avatars list default-female");
+
+  // presets previewUrl + fixture serving + Range
+  assert.ok(presets.signClips.filter((c) => c.previewUrl).length >= 4, ">=4 signClips with previewUrl");
+  assert.ok(presets.audioClips.filter((c) => c.previewUrl).length >= 2, ">=2 audioClips with previewUrl");
+  ok("presets >=4 signClips and >=2 audioClips carry previewUrl");
+  {
+    const signPrev = presets.signClips.find((c) => c.previewUrl);
+    const r = await fetch(new URL(signPrev.previewUrl, base));
+    assert.equal(r.status, 200, "sign preview 200");
+    assert.match(r.headers.get("content-type") || "", /video\/mp4/);
+    const bytes = Buffer.from(await r.arrayBuffer());
+    assert.equal(bytes.subarray(4, 8).toString("ascii"), "ftyp", "mp4 ftyp");
+    const rr = await fetch(new URL(signPrev.previewUrl, base), { headers: { Range: "bytes=0-99" } });
+    assert.equal(rr.status, 206, "sign preview Range 206");
+    assert.match(rr.headers.get("content-range") || "", /bytes 0-99\//);
+    await rr.arrayBuffer();
+  }
+  ok("sign previewUrl 200 video/mp4 ftyp and Range 206");
+  {
+    const audioPrev = presets.audioClips.find((c) => c.previewUrl);
+    const r = await fetch(new URL(audioPrev.previewUrl, base));
+    assert.equal(r.status, 200, "audio preview 200");
+    assert.match(r.headers.get("content-type") || "", /audio\/mpeg/);
+    const bytes = Buffer.from(await r.arrayBuffer());
+    assert.ok(bytes.length > 0 && (bytes[0] === 0xff || bytes.subarray(0, 3).toString("ascii") === "ID3"), "mp3 bytes");
+    const rr = await fetch(new URL(audioPrev.previewUrl, base), { headers: { Range: "bytes=0-99" } });
+    assert.equal(rr.status, 206, "audio preview Range 206");
+    await rr.arrayBuffer();
+  }
+  ok("audio previewUrl 200 audio/mpeg and Range 206");
 
   // Direction A: preset clip -> translation + TTS
   const assertDirectionA = async (body, label) => {
@@ -84,7 +131,24 @@ try {
     return json;
   };
   await assertDirectionA({ clipId: "clip_checkin", voice: "default-female" }, "direction A preset clip translation+TTS mp3 sync");
-  await assertDirectionA({ fileName: "visitor-clip.mp4", mimeType: "video/mp4" }, "direction A uploaded placeholder translation+TTS");
+  await assertDirectionA({ dataBase64: Buffer.from("mock-video-bytes").toString("base64"), mimeType: "video/mp4; codecs=avc1" }, "direction A uploaded base64 video/mp4 translation+TTS");
+  {
+    const { res } = await post("/api/bridge/sign-to-speech", { dataBase64: Buffer.from("png-bytes").toString("base64"), mimeType: "image/png" });
+    assert.equal(res.status, 415, "disallowed video mime 415");
+  }
+  ok("direction A disallowed mime image/png rejected 415");
+  {
+    const { res, json } = await post("/api/bridge/sign-to-speech", {});
+    assert.equal(res.status, 400, "missing clipId and dataBase64 400");
+    assert.equal(json.error.code, "invalid_parameter");
+  }
+  ok("direction A missing clipId and dataBase64 rejected 400");
+  {
+    const { res, json } = await post("/api/bridge/sign-to-speech", { url: "https://example.invalid/clip.mp4", mimeType: "video/mp4" });
+    assert.equal(res.status, 400, "url field rejected 400");
+    assert.equal(json.error.code, "invalid_parameter");
+  }
+  ok("direction A url field ignored/rejected 400");
 
   // Direction B: typed English -> avatar signing + captions
   const bInput = "Welcome! Please wait here for five minutes.";
@@ -112,13 +176,118 @@ try {
   assert.ok(c.generation.segments?.length > 0);
   ok("direction B audio-to-sign transcription+generation");
 
+  // Direction B audio: valid base64 succeeds; disallowed mime rejected
+  {
+    const { res: res2, json: j2 } = await post("/api/bridge/audio-to-sign", { dataBase64: Buffer.from("mock-audio").toString("base64"), mimeType: "audio/webm;codecs=opus", avatar: "default-female" });
+    assert.equal(res2.status, 200, "audio base64 200");
+    assert.equal(j2.transcription.status, "completed");
+    assert.equal(j2.generation.status, "completed");
+  }
+  ok("direction B audio base64 audio/webm succeeds");
+  {
+    const { res: res3 } = await post("/api/bridge/audio-to-sign", { dataBase64: Buffer.from("plain").toString("base64"), mimeType: "text/plain" });
+    assert.equal(res3.status, 415, "disallowed audio mime 415");
+  }
+  ok("direction B disallowed mime text/plain rejected 415");
+
+  // body size limit on english-to-sign (64KB)
+  {
+    const bigRes = await fetch(`${base}/api/bridge/english-to-sign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "x".repeat(70000) }),
+    });
+    const bigJson = await bigRes.json().catch(() => null);
+    assert.equal(bigRes.status, 413, "oversized body 413");
+    assert.equal(bigJson?.error?.code, "body_too_large");
+  }
+  ok("body >64KB to english-to-sign rejected 413 body_too_large");
+
+  // 500 leak check: malformed percent-encoding throws inside handler; response must be generic
+  {
+    const r = await fetch(`${base}/%E0%A4%A`);
+    const text = await r.text();
+    assert.equal(r.status, 500, "malformed url 500");
+    assert.ok(text.includes("Internal server error"), "generic 500 message");
+    assert.ok(!text.includes("stack") && !text.includes("URIError") && !text.includes("malformed"), "no stack/internal leak");
+  }
+  ok("unexpected error returns generic 500 without stack leak");
+
   // input validation
   const { res: vRes, json: v } = await post("/api/bridge/english-to-sign", { text: "" });
   assert.equal(vRes.status, 400);
   assert.equal(v.error.code, "invalid_parameter");
   ok("empty english text rejected 400 invalid_parameter");
+
+  // static UI compliance (files on disk)
+  for (const rel of ["../public/index.html", "../public/app.js", "../public/styles.css"]) {
+    const text = await readFile(new URL(rel, import.meta.url), "utf8");
+    assert.ok(!text.includes("\u2014"), `${rel} em dash`);
+    for (const bad of ["Get Started", "Learn More", "Try Now"]) assert.ok(!text.includes(bad), `${rel} generic CTA ${bad}`);
+    assert.ok(!/(?:href|src)\s*=\s*["']https?:\/\//.test(text), `${rel} external asset url`);
+    assert.ok(!/@import\s+url\(\s*["']?https?:\/\//.test(text), `${rel} external css import`);
+  }
+  {
+    const html = await readFile(new URL("../public/index.html", import.meta.url), "utf8");
+    assert.ok(html.includes("<title>Sign-Speak Front-Desk Bridge</title>"), "index title");
+  }
+  ok("static UI: zero em dash/CTA/external assets, title ok");
+
+  // deploy kit present, no real key patterns
+  {
+    const svc = await readFile(new URL("../deploy/signspeak.service", import.meta.url), "utf8");
+    const envEx = await readFile(new URL("../deploy/signspeak.env.example", import.meta.url), "utf8");
+    assert.ok(!/s8k_(sk|admin)_[A-Za-z0-9_-]{8,}/.test(svc + envEx), "deploy files contain a real key pattern");
+  }
+  ok("deploy/signspeak.service and .env.example exist, no real key patterns");
 } finally {
   server.close();
+}
+
+// Per-IP rate limit on an ephemeral server (limit 2/min): 3rd request -> 429 + Retry-After
+{
+  const limited = createServer({ ...cfg, rateLimitPerMin: 2, dailyRequestCap: 100000 });
+  await new Promise((r) => limited.listen(0, "127.0.0.1", r));
+  const limitedBase = `http://127.0.0.1:${limited.address().port}`;
+  try {
+    const send = () => fetch(`${limitedBase}/api/bridge/english-to-sign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "hello front desk" }),
+    });
+    assert.equal((await send()).status, 200, "rate req1 200");
+    assert.equal((await send()).status, 200, "rate req2 200");
+    const third = await send();
+    assert.equal(third.status, 429, "rate req3 429");
+    const thirdJson = await third.json();
+    assert.equal(thirdJson.error.code, "rate_limit_exceeded");
+    assert.ok(third.headers.get("retry-after"), "Retry-After present");
+  } finally {
+    limited.close();
+  }
+  ok("per-IP rate limit: 3rd request 429 rate_limit_exceeded with Retry-After");
+}
+
+// Daily global cap on an ephemeral server (cap 1): 2nd request -> 429 daily_cap_exceeded
+{
+  const capped = createServer({ ...cfg, rateLimitPerMin: 0, dailyRequestCap: 1 });
+  await new Promise((r) => capped.listen(0, "127.0.0.1", r));
+  const cappedBase = `http://127.0.0.1:${capped.address().port}`;
+  try {
+    const send = () => fetch(`${cappedBase}/api/bridge/english-to-sign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "hello front desk" }),
+    });
+    assert.equal((await send()).status, 200, "cap req1 200");
+    const second = await send();
+    assert.equal(second.status, 429, "cap req2 429");
+    const secondJson = await second.json();
+    assert.equal(secondJson.error.code, "daily_cap_exceeded");
+  } finally {
+    capped.close();
+  }
+  ok("daily cap: 2nd request 429 daily_cap_exceeded");
 }
 
 // Real-mode missing-key guard (no network: requireKey throws before fetch)

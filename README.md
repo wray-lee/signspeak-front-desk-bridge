@@ -1,200 +1,207 @@
 # Sign-Speak Front-Desk Bridge
 
-A minimal, zero-dependency, two-way communication bridge for a clinic, hotel,
-or municipal front desk. A visitor signing in ASL is translated to English text
-plus spoken audio for desk staff, and desk staff English is turned into a
-signing avatar with timed captions for the visitor.
+Two-way communication bridge for a front desk, built for the Sign-Speak
+IRIS 5 Hackathon (Direction A). A visitor signing in ASL is translated to
+English text with spoken audio for desk staff. Desk staff reply with typed
+English, a recording, an upload, or a preset spoken clip, and the visitor
+sees a signing avatar video with timed captions.
 
-The page and the server ship with no external assets, no third-party fonts or
-scripts, no npm dependencies, and no real-person video. Everything runs from
-the files in this repository.
+- Direction A: ASL sign video to `POST /v1/sign/translations`, then the
+  English text to `POST /v1/audio/speech` for spoken MP3 playback.
+- Direction B: typed English, or spoken audio (recorded, uploaded, or preset)
+  to `POST /v1/audio/transcriptions`, then the text to
+  `POST /v1/sign/generations` for an avatar MP4 with timed caption segments.
 
-## Quick start
+The server is one Node process with zero npm dependencies. No external
+assets, no third-party fonts or scripts, and no payment or card prompts
+anywhere in the UI or the API.
 
-One command starts the server:
+## Demo fixtures and compliance
+
+All sign inputs in the demo are synthetic. No real person was filmed,
+recorded, or uploaded.
+
+Sign clips in `fixtures/clips/` are Sign-Speak `slg.2.sm` avatar MP4 output:
+
+| File | Bytes | Demo line |
+| --- | --- | --- |
+| `checkin.mp4` | 201055 | Front desk check-in |
+| `restroom.mp4` | 161703 | Ask for the restroom |
+| `help.mp4` | 335027 | Request front-desk help |
+| `thankyou.mp4` | 233015 | Say thank you |
+
+Audio clips in `fixtures/audio/` are Sign-Speak `tts.1` spoken English MP3s:
+
+| File | Bytes | Demo line |
+| --- | --- | --- |
+| `welcome.mp3` | 14256 | Spoken welcome at reception |
+| `directions.mp3` | 13968 | Spoken directions to elevators |
+
+`fixtures/mock-data.json` holds the mock-mode translations, transcriptions,
+avatars, and generations for these clips. `fixtures/mock-tts.mp3` (16680
+bytes) is a silent valid MPEG placeholder served as mock-mode speech.
+Avatar preview URLs in the fixture data are `placeholder.invalid` strings
+and are never fetched.
+
+## Local run
+
+Requires Node 20 or newer. No `npm install` step: there are zero
+dependencies.
+
+Mock mode is the default and makes no network calls:
 
 ```bash
 npm start
 ```
 
-Then open <http://localhost:3847> in a browser.
-
-`npm start` runs `node --max-old-space-size=1536 src/server.mjs`. The memory cap
-is set in `package.json`, so the server stays within a 1536 MB heap limit.
-
-Self-check (starts an ephemeral server, exercises both directions, then shuts
-down):
+Open <http://127.0.0.1:3847>. The start script runs
+`node --max-old-space-size=1536 src/server.mjs` (host `127.0.0.1`, port
+`3847` by default).
 
 ```bash
 npm test
 ```
 
-Expected output: `self-check ok http://127.0.0.1:<port>`.
+runs `scripts/self-check.mjs`, which starts an ephemeral server, exercises
+both directions and the limit and error paths, then shuts down. Expected
+final line: `self-check ok http://127.0.0.1:<port> (33 checks passed)`.
 
-Guarded live smoke (makes at most one real 3-word generation; requires
-`SIGNSPEAK_MODE=real` and `SIGNSPEAK_API_KEY` in the **process** environment,
-never reads `.env`):
+Real mode: pass the key through the process environment only.
 
 ```bash
-npm run smoke
+SIGNSPEAK_MODE=real SIGNSPEAK_API_KEY=<key> npm start
 ```
 
-Optional overrides: `SIGNSPEAK_BASE_URL` (default
-`https://api.sign-speak.com/v1`), `SIGNSPEAK_SLG_MODEL` (default `slg.2.sm`),
-`SIGNSPEAK_POLL_INTERVAL_MS` (default `2000`), `SIGNSPEAK_POLL_MAX_ATTEMPTS`
-(default `15`). The script refuses without `SIGNSPEAK_MODE=real` and a
-non-blank `SIGNSPEAK_API_KEY`, and never prints the key or Authorization
-headers; it prints only the `x-ratelimit-*` response headers.
+The server never reads a `.env` file from disk, never sends the key to the
+browser (the browser only sees `keyConfigured: true/false` in
+`GET /api/health`), and never logs the key. Log lines are scrubbed of the
+key value before printing.
 
-## Hackathon compliance notes
+Live checks, both guarded so they refuse to run without
+`SIGNSPEAK_MODE=real` and a non-blank `SIGNSPEAK_API_KEY` in the process
+environment:
 
-- Media is synthetic only. The demo shows Sign-Speak avatar placeholder clips
-  and a procedurally animated SVG avatar stage. There is no real-person ASL
-  footage, and no real person is recorded or uploaded by this page.
-- No third-party copyrighted material is bundled: no external CDN assets, no
-  third-party fonts, scripts, or images, and no npm dependencies. The only
-  media file is a locally generated silent MPEG placeholder
-  (`fixtures/mock-tts.mp3`).
-- Entries are final once submitted. Nothing in this repository auto-submits.
-- There are no payment or card prompts anywhere in the UI or the API.
+```bash
+npm run smoke   # scripts/live-smoke.mjs, at most one small generation
+npm run e2e     # scripts/live-e2e.mjs, full Direction A and B through src/server.mjs
+```
 
-## How the bridge works
+Other optional environment variables: `HOST` (default `127.0.0.1`), `PORT`
+(default `3847`), `SIGNSPEAK_BASE_URL` (default
+`https://api.sign-speak.com/v1`), `SIGNSPEAK_POLL_INTERVAL_MS` (default
+`1500`), `SIGNSPEAK_POLL_TIMEOUT_MS` (default `120000`), and the model
+overrides in the endpoint table below.
 
-Local bridge endpoints (implemented in `src/server.mjs`):
+## Sign-Speak v1 endpoints used
 
-| Local endpoint | Method | Purpose |
+Confirmed live on 2026-12-21, exercised end to end through `src/server.mjs`
+by `scripts/live-e2e.mjs`:
+
+| Endpoint | Default model | Used for |
 | --- | --- | --- |
-| `/api/health` | GET | `{ ok, mode, baseUrl, keyConfigured, endpoints }`. The key itself is never returned. |
-| `/api/presets` | GET | `{ mode, signClips, audioClips, avatars }` from `fixtures/mock-data.json` (mock mode) or `GET /v1/avatars` (real mode). |
-| `/api/bridge/sign-to-speech` | POST | Body `{ clipId, voice }`. Returns `{ mode, direction: "A", translation, speech }` where `translation` has `text`, `confidence`, `model`, and timed `segments`, and `speech` has `audioId`, `audioUrl`, `mimeType: "audio/mpeg"`, `bytes`, `voice`, and `isMockPlaceholder`. Audio is served at `GET /api/audio/:audioId`. |
-| `/api/bridge/english-to-sign` | POST | Body `{ text, avatar }` (`text` required, max 10000 chars). Returns `{ mode, direction: "B", generation }` with `id`, `model`, `avatar`, `segments`, and `output: { url, duration_sec }`. |
-| `/api/bridge/audio-to-sign` | POST | Body `{ audioPresetId, avatar }`. Returns `{ mode, direction: "B", transcription, generation }`. |
-| `/api/realtime/session` | POST | Stub for the realtime client secret. Returns `{ mode, value, expires_at, ice_servers }` in mock mode. |
-| `/api/audio/:audioId` | GET | Serves the cached TTS MP3 (`audio/mpeg`). Cache holds the most recent 32 clips. |
+| `GET /v1/avatars` | n/a | Avatar list for Direction B |
+| `POST /v1/sign/generations` + `GET /v1/sign/generations/{id}` | `slg.2.sm` | Direction B signing avatar MP4 |
+| `POST /v1/sign/translations` + `GET /v1/sign/translations/{id}` | `iris.5.glance` | Direction A sign video to English text |
+| `POST /v1/audio/speech` | `tts.1` | Direction A English text to spoken MP3 |
+| `POST /v1/audio/transcriptions` + `GET /v1/audio/transcriptions/{id}` | `asr.1` | Direction B spoken audio to English text |
 
-Direction A in the UI: pick a preset sign clip (or note a local file placeholder,
-which is never uploaded), pick a voice, then press Translate & Speak. The
-English text, confidence, model badge, and timed segments are shown, and the
-returned MP3 plays in an `<audio controls>` element. In mock mode that MP3 is a
-silent valid MPEG placeholder, so the page says so and offers a Browser Speech
-Preview button (`window.speechSynthesis`) when the browser supports it.
+Model overrides: `SIGNSPEAK_SLG_MODEL`, `SIGNSPEAK_SLR_MODEL`,
+`SIGNSPEAK_TTS_MODEL`, `SIGNSPEAK_ASR_MODEL`. Async jobs are polled until
+they complete. `/v1/realtime` is intentionally omitted from the demo path;
+the bridge uses request and poll calls only.
 
-Direction B in the UI: type English (or pick a phrase chip, or switch to a
-spoken-audio mock preset), pick an avatar, then press Generate Signing Avatar.
-In mock mode the result is an animated SVG signing placeholder stage with
-Play, Pause, and Replay controls, a progress bar, and a synced caption bar
-driven by `generation.segments`, plus the full timed transcript. In real mode,
-when the generation output is an `https://` MP4 URL, the page renders a real
-`<video controls playsinline>` player next to the captions.
+Local bridge endpoints in `src/server.mjs`: `GET /api/health`,
+`GET /api/presets`, `POST /api/bridge/sign-to-speech` (Direction A, preset
+`clipId` or base64 video), `POST /api/bridge/english-to-sign` (Direction B
+typed text), `POST /api/bridge/audio-to-sign` (Direction B preset
+`audioPresetId` or base64 audio), `GET /api/audio/:audioId` (cached TTS
+MP3), and `GET /api/fixtures/sign/:id` / `GET /api/fixtures/audio/:id`
+(fixture previews with Range support).
 
-Both directions append to a shared, chronological conversation log for the
-session, with a Clear button.
+## Server hardening and limits
 
-## Sign-Speak API: mock vs. real endpoints
+Applied to the bridge POST endpoints unless noted:
 
-The client in `src/signspeak-client.mjs` implements the v1 contract documented
-at <https://docs.sign-speak.com/>. In mock mode every call returns a fixture
-from `fixtures/mock-data.json` (or the silent MP3) with no network traffic. In
-real mode the same client calls the live API, polling 202 jobs until they
-complete (default 1500 ms interval, 120000 ms timeout).
+- Per-IP rate limit: `RATE_LIMIT_PER_MIN`, default 10 requests per minute
+  per client IP (0 disables). Over-limit requests get 429
+  `rate_limit_exceeded` with a `Retry-After` header. Set `TRUST_PROXY=1`
+  only behind a proxy that sets `X-Forwarded-For`.
+- Daily global cap: `DAILY_REQUEST_CAP`, default 200 requests per UTC day
+  per server instance. Over-cap requests get 429 `daily_cap_exceeded`.
+- Body size limits: 64 KB JSON for typed text, 6 MB JSON for media
+  requests, and decoded media capped by `MAX_MEDIA_BYTES` (default
+  4194304 bytes, 4 MB). Typed text is also limited to 10000 characters.
+- MIME allowlists: video `video/mp4`, `video/webm`, `video/quicktime`;
+  audio `audio/mpeg`, `audio/mp3`, `audio/wav`, `audio/wave`,
+  `audio/x-wav`, `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/m4a`,
+  `audio/x-m4a`. Other types get 415.
+- Avatar list caching: `GET /v1/avatars` results are cached for 10 minutes.
+- Security headers on every response: `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and a
+  Content-Security-Policy limited to `self` (plus `https:` and `blob:` for
+  media, `data:` for images).
+- Generic 500 errors: unexpected failures return
+  `{error:{type:"api_error",code:"internal_error",message:"Internal server error"}}`
+  with no stack trace or internal detail in the response body.
+- TTS audio cache holds the most recent 32 clips in memory.
 
-Verified v1 surface used by this repo:
+Rate limit, daily cap, and caches are in-memory per instance, so they reset
+on restart.
 
-| Sign-Speak v1 endpoint | Mock behavior | Live status (Confirmed vs Assumed) | Model / notes |
-| --- | --- | --- | --- |
-| `GET /v1/models` | No mock call; lists models from fixtures only indirectly via presets | **Confirmed live (2026-12-20 probe)** | 200; `?modality=slg` filter; ids `iris.5.*`, `slr.4/3/2.*`, `slg.3/2.*`, `asr.1`, `tts.1`. |
-| `GET /v1/avatars` | Returns fixture avatars (`default-female`, `default-male`, `v2-subject-1`) | **Confirmed live (2026-12-20 probe)** | 200; ids `default-female`, `default-male`, `v2-subject-1..3`. |
-| `POST /v1/sign/generations` + `GET /v1/sign/generations/{id}` | Returns fixture generation with `output.url` / `duration_sec`; no network | **Confirmed live (2026-12-20 probe)** | 202 `queued` -> 200 `completed` in ~3-7s; allowed fields `model`, `input`, `sign_language`, `language`, `avatar`, `size`, `background`, `background_color`, `metadata`; `avatar_id` rejected 400; `model` required `slg.*`, default `slg.2.sm` via `SIGNSPEAK_SLG_MODEL`; `output.{duration_sec, expires_at, file_id, mime_type, url}`; rate headers `x-ratelimit-*`; error `{error:{type,code,message,param}, request_id}`. Poll with `GET /v1/sign/generations/{id}`. |
-| `POST /v1/sign/translations` + `GET /v1/sign/translations/{id}` | Returns fixture translation; no network | **Assumed (not yet probed live)** | Default `iris.5.glance` via `SIGNSPEAK_SLR_MODEL`. Poll with `GET /v1/sign/translations/{id}`. |
-| `POST /v1/audio/speech` | Returns silent MP3 fixture (`audio/mpeg`); no network | **Assumed (not yet probed live)** | Default `tts.1` via `SIGNSPEAK_TTS_MODEL`; voices `default-female` and `default-male`. |
-| `POST /v1/audio/transcriptions` + `GET /v1/audio/transcriptions/{id}` | Returns fixture transcription; no network | **Assumed (not yet probed live)** | Default `asr.1` via `SIGNSPEAK_ASR_MODEL`. Poll with `GET /v1/audio/transcriptions/{id}`. |
-| `POST /v1/files` | Stubbed / not exercised in mock mode | **Assumed (not yet probed live)** | 201 `multipart/form-data`; send `purpose` before `file`. |
-| `POST /v1/realtime/client_secrets` | Stub client secret in mock mode | **Assumed (not yet probed live)** | Ephemeral client secret for WebRTC. |
-| `POST /v1/realtime/calls` | Stubbed in M0; no realtime call opened | **Assumed (not yet probed live)** | WebRTC SDP exchange plus the `sign-speak-events` data channel. Client-secret stubbed in M0. |
+## Deploy on a plain Linux VPS
 
-## Documented assumptions and probe checklist
-
-Confirmed live by the 2026-12-20 probe (see the table above): `GET /v1/models`,
-`GET /v1/avatars`, and `POST /v1/sign/generations` + polling
-`GET /v1/sign/generations/{id}`, including the allowed-field list, the
-`avatar_id` 400 rejection, the `slg.*` model requirement, the
-`output.{duration_sec, expires_at, file_id, mime_type, url}` shape, the
-`x-ratelimit-*` headers, and the `{error:{type,code,message,param}, request_id}`
-error shape. `npm run smoke` re-checks these with at most one generation.
-
-Remaining items are assumptions, not verified facts. They are checked during
-further live probes, before real mode is claimed to work end to end.
-
-- **Translation, speech, and transcription endpoints.** `POST /v1/sign/translations`,
-  `POST /v1/audio/speech`, and `POST /v1/audio/transcriptions` (plus their GET
-  poll endpoints) are assumed from the documented contract and have not been
-  probed live. Defaults: `iris.5.glance` via `SIGNSPEAK_SLR_MODEL`, `tts.1` via
-  `SIGNSPEAK_TTS_MODEL`, `asr.1` via `SIGNSPEAK_ASR_MODEL`.
-- **Files and realtime payloads.** Exact payload details for `POST /v1/files`,
-  `POST /v1/realtime/client_secrets`, and `POST /v1/realtime/calls` (including
-  the `sign-speak-events` data channel messages) will be verified during a
-  later live probe. M0 stubs the client secret in mock mode and does not open a
-  realtime call.
-- **Polling shape for unprobed jobs.** Generation polling moves through
-  pending states to `completed`, `failed`, or `canceled`; other async jobs are
-  assumed to share that shape, plus a `Location` fallback. Field mismatches
-  here are the main risk for those endpoints until they are probed.
-
-## What changes when `SIGNSPEAK_API_KEY` arrives
-
-No code rewrite is needed. Set three environment variables (a local `.env`
-file works and is loaded by `src/config.mjs`, but shell exports behave the
-same):
+Node 20 or newer, no Docker. The kit is `deploy/signspeak.service` and
+`deploy/signspeak.env.example`. The unit runs as user `signspeak` from
+`/opt/signspeak`, reads its environment from `/etc/signspeak/signspeak.env`,
+caps memory at 1800M, and restarts on failure.
 
 ```bash
-SIGNSPEAK_MODE=real
-SIGNSPEAK_API_KEY=s8k_sk_...
-SIGNSPEAK_BASE_URL=https://api.sign-speak.com/v1
+# 1. Node 20+, then copy the project to /opt/signspeak (adjust paths if needed)
+sudo useradd --system --home /opt/signspeak signspeak || true
+sudo mkdir -p /opt/signspeak
+sudo cp -r . /opt/signspeak/        # from the signspeak/ project directory
+sudo chown -R signspeak:signspeak /opt/signspeak
+
+# 2. Configure the key (never commit this file)
+sudo install -d /etc/signspeak
+sudo cp /opt/signspeak/deploy/signspeak.env.example /etc/signspeak/signspeak.env
+sudo chmod 600 /etc/signspeak/signspeak.env
+sudoedit /etc/signspeak/signspeak.env   # set SIGNSPEAK_API_KEY, HOST, PORT, limits
+
+# 3. Install and start the service
+sudo cp /opt/signspeak/deploy/signspeak.service /etc/systemd/system/signspeak.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now signspeak
+sudo systemctl status signspeak
 ```
 
-`SIGNSPEAK_BASE_URL` is optional; the default above is already
-`https://api.sign-speak.com/v1`. `PORT` (default `3847`), `SIGNSPEAK_POLL_INTERVAL_MS`
-(default `1500`), and `SIGNSPEAK_POLL_TIMEOUT_MS` (default `120000`) can also be
-set if needed. Model overrides: `SIGNSPEAK_SLG_MODEL` (default `slg.2.sm`),
-`SIGNSPEAK_SLR_MODEL` (default `iris.5.glance`), `SIGNSPEAK_TTS_MODEL`
-(default `tts.1`), `SIGNSPEAK_ASR_MODEL` (default `asr.1`), and
-`SIGNSPEAK_POLL_MAX_ATTEMPTS` (default `15`, used by `scripts/live-smoke.mjs`).
-
-What switches automatically:
-
-- `GET /api/health` reports `mode: "real"` and `keyConfigured: true`, and the
-  header badge switches from MOCK MODE to REAL API.
-- Sign translation, audio transcription, and avatar generation poll the live
-  202 endpoints until completion instead of returning fixtures.
-- Direction A returns real spoken MP3 audio from `POST /v1/audio/speech`
-  (`isMockPlaceholder: false`), still served through `/api/audio/:audioId`.
-- Direction B returns a real presigned MP4 (`generation.output.url`), which the
-  page plays in a `<video>` player alongside the timed captions.
-- `GET /api/presets` lists the avatars the account actually has enabled.
-
-Guardrails that stay in place: in real mode with no key set, the client throws
-`401 missing_api_key` before any network call. Never commit `.env`, never print
-or log the key, and keep the key server-side only; the browser only ever sees
-`keyConfigured: true/false`.
+Check `journalctl -u signspeak` for the listening line. The example env
+file sets `HOST=0.0.0.0` and `PORT=3847`; change `HOST` if a reverse proxy
+in front of the server should be the only entry point.
 
 ## Project layout
 
 ```text
 public/
-  index.html   Two-way front-desk bridge page (Direction A + Direction B + log)
-  styles.css   Self-contained styles, no external assets
-  app.js       Bridge client; renders all server data via textContent
+  index.html    Two-way front-desk bridge page (Direction A + B + shared log)
+  styles.css    Self-contained styles, no external assets
+  app.js        Bridge client; renders server data via textContent
 src/
-  server.mjs           HTTP bridge server and static file serving
+  server.mjs           HTTP bridge server, limits, static file serving
   signspeak-client.mjs Mock/real Sign-Speak v1 client
-  config.mjs           Env loading (.env aware) and health summary
+  config.mjs           Process-env config and public health summary
 fixtures/
-  mock-data.json       Synthetic avatar clips, audio clips, avatars, translations
-  mock-tts.mp3         Silent valid MPEG placeholder for mock TTS
+  mock-data.json       Mock translations, transcriptions, avatars, generations
+  mock-tts.mp3         Silent valid MPEG placeholder for mock speech
+  clips/               4 synthetic slg.2.sm avatar MP4 clips
+  audio/               2 synthetic tts.1 spoken MP3 clips
 scripts/
-  self-check.mjs       npm test entry point
-  live-smoke.mjs       npm run smoke; guarded live check (process-env only, never reads .env)
+  self-check.mjs       npm test; mock-mode checks on an ephemeral server
+  live-e2e.mjs         npm run e2e; full live Direction A and B checks
+  live-smoke.mjs       npm run smoke; guarded live generation check
+  live-probe-io.mjs    Live probe helper
+  generate-fixtures.mjs  Regenerates fixtures/clips and fixtures/audio
+deploy/
+  signspeak.service       systemd unit (Node 20+, no Docker)
+  signspeak.env.example   Example /etc/signspeak/signspeak.env contents
 ```
-
-Requires Node 18 or newer (developed against Node 26). No `npm install` step is
-needed because there are zero dependencies.

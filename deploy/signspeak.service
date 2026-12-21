@@ -1,0 +1,22 @@
+[Unit]
+Description=Sign-Speak bridge server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=signspeak
+Group=signspeak
+WorkingDirectory=/opt/signspeak
+EnvironmentFile=/etc/signspeak/signspeak.env
+ExecStart=/usr/bin/node --max-old-space-size=1536 /opt/signspeak/src/server.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+ReadOnlyPaths=/opt/signspeak
+MemoryMax=1800M
+
+[Install]
+WantedBy=multi-user.target

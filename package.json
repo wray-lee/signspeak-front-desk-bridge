@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node --max-old-space-size=1536 src/server.mjs",
     "test": "node --max-old-space-size=1536 scripts/self-check.mjs",
-    "smoke": "node --max-old-space-size=1536 scripts/live-smoke.mjs"
+    "smoke": "node --max-old-space-size=1536 scripts/live-smoke.mjs",
+    "e2e": "node --max-old-space-size=1536 scripts/live-e2e.mjs"
   }
 }
